@@ -189,10 +189,12 @@ class GenerateContributionsTests(unittest.TestCase):
         self.assertEqual(head_motion.get("dur"), snake_anim.get("dur"))
         self.assertEqual(head_motion.get("rotate"), "auto")
         self.assertEqual(head_motion.get("path"), snake_path.get("d"))
-        self.assertEqual(
-            float(snake_path.get("stroke-dasharray", "0").split()[0]),
-            contributions.SNAKE_BODY_LENGTH,
-        )
+        self.assertEqual(snake_path.get("pathLength"), "1000")
+        norm_dash = float(snake_path.get("stroke-dasharray", "0").split()[0])
+        norm_from = float(snake_anim.get("from", "0"))
+        norm_to = float(snake_anim.get("to", "0"))
+        self.assertAlmostEqual(norm_from, norm_dash, places=4)
+        self.assertAlmostEqual(norm_from - norm_to, 1000.0, places=3)
         self.assertIn(b"repeatCount=\"indefinite\"", svg)
 
     def test_snake_path_is_orthogonal_in_bounds_and_covers_all_occupied_cells(self) -> None:
@@ -214,6 +216,22 @@ class GenerateContributionsTests(unittest.TestCase):
             sorted(hit_fractions, key=hit_fractions.get),
             sorted(occupied, key=first_visit.get),
         )
+
+    def test_snake_exit_avoids_180_degree_reversal(self) -> None:
+        occupied = {(52, 4), (51, 4)}
+        waypoints, first_visit = contributions.plan_snake_waypoints(occupied)
+        self.assertEqual(set(first_visit), occupied)
+        for p0, p1, p2 in zip(waypoints, waypoints[1:], waypoints[2:]):
+            self.assertNotEqual(p0, p2)
+
+    def test_snake_body_length_stays_within_five_to_seven_cells(self) -> None:
+        occupied = {(5, 0), (15, 0), (15, 6), (51, 4), (52, 4)}
+        path_d, total_length, _, _ = contributions.build_snake_animation(occupied)
+        self.assertGreater(total_length, 0.0)
+        self.assertTrue(path_d.startswith("M "))
+        cells_long = contributions.SNAKE_BODY_LENGTH / contributions.GRID_STEP_X
+        self.assertGreaterEqual(cells_long, 5.0)
+        self.assertLessEqual(cells_long, 7.0)
 
     def test_consumption_timing_stays_hidden_until_loop_reset(self) -> None:
         occupied = {(5, 0), (15, 0), (15, 6)}

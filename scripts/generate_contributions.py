@@ -33,6 +33,7 @@ GRID_STEP_X = 15.0
 GRID_STEP_Y = 14.0
 CELL_SIZE = 10.5
 CELL_CENTER_OFFSET = CELL_SIZE / 2.0
+SNAKE_PATH_LENGTH = 1000.0
 SNAKE_ENTRY_X = 26.0
 SNAKE_EXIT_X = 838.0
 SNAKE_BODY_LENGTH = 84.0
@@ -338,8 +339,14 @@ def plan_snake_waypoints(
                 first_visit_index[step] = len(waypoints) - 1
         current = segment[-1]
 
-    # Exit cleanly to the right edge along the current row.
+    # Exit cleanly to the right edge without a 180-degree reversal.
     exit_col = GRID_COLUMNS - 1
+    if len(waypoints) >= 2 and current[0] < exit_col:
+        prev_col = waypoints[-2][0]
+        if prev_col > current[0]:
+            next_row = current[1] + 1 if current[1] < GRID_ROWS - 1 else current[1] - 1
+            current = (current[0], next_row)
+            waypoints.append(current)
     while current[0] < exit_col:
         current = (current[0] + 1, current[1])
         waypoints.append(current)
@@ -527,7 +534,8 @@ def generate_svg(
             },
         )
 
-    # Update snake path and lock body leading edge to animateMotion head position.
+    # Update snake path using normalized pathLength so stroke-dashoffset and
+    # animateMotion share the browser's exact arc-length parameterization.
     snake_path = next(
         (
             node
@@ -539,14 +547,16 @@ def generate_svg(
     head_motion = snake.find(f".//{{{SVG_NS}}}animateMotion")
     if snake_path is None or head_motion is None:
         raise ContributionsError("Approved reference is missing snake animation elements.")
-    dash_gap = total_length + 200.0
+    norm_body = SNAKE_BODY_LENGTH / total_length * SNAKE_PATH_LENGTH
+    dash_gap = SNAKE_PATH_LENGTH + 200.0
     snake_path.set("d", path_d)
-    snake_path.set("stroke-dasharray", f"{SNAKE_BODY_LENGTH:.1f} {dash_gap:.1f}")
-    snake_path.set("stroke-dashoffset", f"{SNAKE_BODY_LENGTH:.1f}")
+    snake_path.set("pathLength", f"{SNAKE_PATH_LENGTH:g}")
+    snake_path.set("stroke-dasharray", f"{norm_body:.4f} {dash_gap:.1f}")
+    snake_path.set("stroke-dashoffset", f"{norm_body:.4f}")
     snake_animation = snake_path.find(f"{{{SVG_NS}}}animate")
     assert snake_animation is not None
-    snake_animation.set("from", f"{SNAKE_BODY_LENGTH:.1f}")
-    snake_animation.set("to", f"{SNAKE_BODY_LENGTH - total_length:.1f}")
+    snake_animation.set("from", f"{norm_body:.4f}")
+    snake_animation.set("to", f"{norm_body - SNAKE_PATH_LENGTH:.4f}")
     snake_animation.set("dur", duration)
     snake_animation.set("repeatCount", "indefinite")
     head_motion.set("path", path_d)
@@ -711,11 +721,22 @@ def validate_svg(svg_bytes: bytes) -> ET.Element:
         if head is not None
         else None
     )
+    snake_path_length = snake_path.get("pathLength") if snake_path is not None else None
+    norm_from = float(snake_animation.get("from", "0")) if snake_animation is not None else 0.0
+    norm_to = float(snake_animation.get("to", "0")) if snake_animation is not None else 0.0
+    norm_dash = (
+        float(snake_path.get("stroke-dasharray", "0").split()[0])
+        if snake_path is not None
+        else 0.0
+    )
     if (
         snake_path is None
         or snake_path.get("stroke") != "#F5F5F5"
         or snake_path.get("stroke-width") != "5.5"
-        or float(snake_path.get("stroke-dasharray", "0").split()[0]) != SNAKE_BODY_LENGTH
+        or snake_path_length != f"{SNAKE_PATH_LENGTH:g}"
+        or norm_dash <= 0.0
+        or abs(norm_from - norm_dash) > 0.001
+        or abs((norm_from - norm_to) - SNAKE_PATH_LENGTH) > 0.01
         or snake_animation is None
         or snake_animation.get("attributeName") != "stroke-dashoffset"
         or not expected_dur
@@ -723,6 +744,7 @@ def validate_svg(svg_bytes: bytes) -> ET.Element:
         or head_motion is None
         or head_motion.get("dur") != expected_dur
         or head_motion.get("repeatCount") != "indefinite"
+        or head_motion.get("rotate") != "auto"
         or head_motion.get("path") != snake_path.get("d")
         or head_rect is None
         or head_rect.get("width") != "9"
