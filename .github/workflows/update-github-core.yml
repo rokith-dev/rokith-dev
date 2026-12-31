@@ -1,0 +1,66 @@
+name: Update Dynamic GitHub Core
+
+on:
+  schedule:
+    - cron: "0 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-github-core
+  cancel-in-progress: false
+
+jobs:
+  update-github-core:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: none
+
+      - name: Run GitHub Core tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Generate and validate GitHub Core SVG
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_CORE_TOKEN: ${{ secrets.GH_CORE_TOKEN }}
+        run: python scripts/generate_github_core.py --require-live
+
+      - name: Commit and push generated GitHub Core
+        shell: bash
+        run: |
+          set -euo pipefail
+          git add -- assets/github-core.svg README.md
+          if git diff --cached --quiet; then
+            echo "GitHub Core SVG and README are unchanged"
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore: update dynamic GitHub core [skip ci]"
+          branch="${GITHUB_REF_NAME}"
+
+          for attempt in 1 2 3; do
+            git fetch origin "$branch"
+            if ! git rebase "origin/$branch"; then
+              git rebase --abort || true
+              echo "::error::GitHub Core update conflicts with remote changes; rerun the workflow after resolving the conflict."
+              exit 1
+            fi
+            if git push origin "HEAD:$branch"; then
+              exit 0
+            fi
+            sleep "$((attempt * 2))"
+          done
+
+          echo "::error::Could not push GitHub Core update after three attempts."
+          exit 1
