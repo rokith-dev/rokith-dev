@@ -1,5 +1,5 @@
 <?xml version='1.0' encoding='utf-8'?>
-<svg xmlns="http://www.w3.org/2000/svg" width="860" height="424" viewBox="0 8 860 424" role="img" aria-label="GitHub Core preview; live data unavailable">
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="424" viewBox="0 8 860 424" role="img" aria-label="rokith-dev GitHub statistics circuit board">
   <defs>
     <clipPath id="lang-bar-clip">
       <rect x="32" y="376" width="796" height="7" rx="2" />
@@ -33,7 +33,7 @@
         .signal-pulse, .processor-border { animation: none; }
         .signal-pulse { opacity: 0; }
       }
-    </style><metadata id="github-core-data-status">preview-unavailable</metadata><rect width="860" height="432" fill="#000000" />
+    </style><metadata id="github-core-data-status">live</metadata><rect width="860" height="432" fill="#000000" />
 
   
   <text x="32" y="26" font-family="'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="12" font-weight="600">
@@ -103,20 +103,20 @@
   
   <rect x="32" y="96" width="216" height="84" rx="4" fill="#050505" stroke="#262626" stroke-width="1" />
   <text x="140" y="118" text-anchor="middle" font-family="'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9" fill="#737373" letter-spacing="0.8">TOTAL CONTRIBUTIONS</text>
-  <text x="140" y="147" text-anchor="middle" font-family="'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="24" font-weight="600" fill="#F5F5F5">N/A</text>
-  <text x="140" y="166" text-anchor="middle" font-family="'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.5" fill="#666666">Live data unavailable</text>
+  <text x="140" y="147" text-anchor="middle" font-family="'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="24" font-weight="600" fill="#F5F5F5">260</text>
+  <text x="140" y="166" text-anchor="middle" font-family="'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.5" fill="#666666">Jun 18, 2025 – Dec 31, 2026</text>
 
   
   <rect x="612" y="96" width="216" height="84" rx="4" fill="#050505" stroke="#262626" stroke-width="1" />
   <text x="720" y="118" text-anchor="middle" font-family="'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9" fill="#737373" letter-spacing="0.8">LONGEST STREAK</text>
-  <text x="720" y="147" text-anchor="middle" font-family="'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="24" font-weight="600" fill="#F5F5F5">N/A</text>
-  <text x="720" y="166" text-anchor="middle" font-family="'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.5" fill="#666666">Live data unavailable</text>
+  <text x="720" y="147" text-anchor="middle" font-family="'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="24" font-weight="600" fill="#F5F5F5">6 Days</text>
+  <text x="720" y="166" text-anchor="middle" font-family="'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.5" fill="#666666">Jul 12, 2026 – Jul 17, 2026</text>
 
   
   <rect x="322" y="238" width="216" height="78" rx="4" fill="#050505" stroke="#262626" stroke-width="1" />
   <text x="430" y="258" text-anchor="middle" font-family="'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9" fill="#737373" letter-spacing="0.8">CURRENT STREAK</text>
-  <text x="430" y="285" text-anchor="middle" font-family="'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="22" font-weight="600" fill="#F5F5F5">N/A</text>
-  <text x="430" y="303" text-anchor="middle" font-family="'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.5" fill="#666666">Live data unavailable</text>
+  <text x="430" y="285" text-anchor="middle" font-family="'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="22" font-weight="600" fill="#F5F5F5">2 Days</text>
+  <text x="430" y="303" text-anchor="middle" font-family="'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.5" fill="#666666">Dec 30, 2026 – Present</text>
 
   
   <line x1="32" y1="336" x2="828" y2="336" stroke="#262626" stroke-width="1" />
@@ -124,5 +124,5 @@
   
   <text x="32" y="360" font-family="'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10" font-weight="600" fill="#8A8A8A" letter-spacing="1.0">MOST USED LANGUAGES</text>
   <g clip-path="url(#lang-bar-clip)">
-        <rect x="32" y="376" width="796" height="7" fill="#111111" /></g>
-    <text x="430" y="403" text-anchor="middle" font-family="'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.5" fill="#737373">Live language data unavailable</text></svg>
+        <rect x="32" y="376" width="796" height="7" fill="#111111" /><rect x="32.0000" y="376" width="625.6532" height="7" fill="#DA5B0B" /><rect x="657.6532" y="376" width="123.2796" height="7" fill="#3572A5" /><rect x="780.9328" y="376" width="44.2119" height="7" fill="#3178c6" /><rect x="825.1448" y="376" width="0.9124" height="7" fill="#663399" /><rect x="826.0572" y="376" width="0.7938" height="7" fill="#e34c26" /></g>
+    <circle cx="35.50" cy="400" r="3.5" fill="#DA5B0B" /><text x="45.00" y="403" font-family="'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.5"><tspan fill="#D4D4D4">Jupyter Notebook</tspan><tspan fill="#737373" dx="6">79%</tspan></text><circle cx="194.70" cy="400" r="3.5" fill="#3572A5" /><text x="204.20" y="403" font-family="'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.5"><tspan fill="#D4D4D4">Python</tspan><tspan fill="#737373" dx="6">15%</tspan></text><circle cx="353.90" cy="400" r="3.5" fill="#3178c6" /><text x="363.40" y="403" font-family="'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.5"><tspan fill="#D4D4D4">TypeScript</tspan><tspan fill="#737373" dx="6">6%</tspan></text><circle cx="513.10" cy="400" r="3.5" fill="#663399" /><text x="522.60" y="403" font-family="'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.5"><tspan fill="#D4D4D4">CSS</tspan><tspan fill="#737373" dx="6">0%</tspan></text><circle cx="672.30" cy="400" r="3.5" fill="#e34c26" /><text x="681.80" y="403" font-family="'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.5"><tspan fill="#D4D4D4">HTML</tspan><tspan fill="#737373" dx="6">0%</tspan></text></svg>
