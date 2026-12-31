@@ -8,6 +8,7 @@ import os
 import re
 import sys
 import tempfile
+import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from html.parser import HTMLParser
@@ -81,6 +82,31 @@ class ProjectsError(RuntimeError):
     pass
 
 
+MAX_API_ATTEMPTS = 3
+MAX_RETRY_DELAY_SECONDS = 16.0
+
+
+def _retry_delay_seconds(attempt: int, retry_after: str | None = None) -> float:
+    if retry_after is not None:
+        try:
+            delay = float(retry_after.strip())
+            if delay >= 0:
+                return min(delay, MAX_RETRY_DELAY_SECONDS)
+        except ValueError:
+            pass
+    return min(float(2 ** (attempt - 1)), MAX_RETRY_DELAY_SECONDS)
+
+
+def _is_retryable_http(error: HTTPError) -> bool:
+    if error.code == 429 or 500 <= error.code <= 599:
+        return True
+    if error.code == 403 and error.headers.get("X-RateLimit-Remaining") == "0":
+        return False
+    if error.code == 403 and error.headers.get("Retry-After"):
+        return True
+    return False
+
+
 def api_request(url: str) -> tuple[list[dict], str | None]:
     headers = {
         "Accept": "application/vnd.github+json",
@@ -91,44 +117,57 @@ def api_request(url: str) -> tuple[list[dict], str | None]:
     if token:
         headers["Authorization"] = f"Bearer {token}"
 
-    try:
-        with urlopen(Request(url, headers=headers), timeout=20) as response:
-            if getattr(response, "status", 200) != 200:
-                raise ProjectsError(
-                    f"GitHub API returned HTTP status {response.status}."
-                )
-            data = json.loads(response.read().decode("utf-8"))
-            link_header = response.headers.get("Link")
-    except HTTPError as error:
-        remaining = error.headers.get("X-RateLimit-Remaining")
-        reset = error.headers.get("X-RateLimit-Reset")
-        if error.code in (403, 429):
-            reset_text = ""
-            if reset:
-                try:
-                    reset_text = (
-                        " Rate limit resets at "
-                        + datetime.fromtimestamp(
-                            int(reset), tz=timezone.utc
-                        ).isoformat()
-                        + "."
+    for attempt in range(1, MAX_API_ATTEMPTS + 1):
+        try:
+            with urlopen(Request(url, headers=headers), timeout=20) as response:
+                if getattr(response, "status", 200) != 200:
+                    raise ProjectsError(
+                        f"GitHub API returned HTTP status {response.status}."
                     )
-                except (TypeError, ValueError, OverflowError):
-                    pass
+                data = json.loads(response.read().decode("utf-8"))
+                link_header = response.headers.get("Link")
+                break
+        except HTTPError as error:
+            if attempt < MAX_API_ATTEMPTS and _is_retryable_http(error):
+                time.sleep(
+                    _retry_delay_seconds(attempt, error.headers.get("Retry-After"))
+                )
+                continue
+            remaining = error.headers.get("X-RateLimit-Remaining")
+            reset = error.headers.get("X-RateLimit-Reset")
+            if error.code in (403, 429):
+                reset_text = ""
+                if reset:
+                    try:
+                        reset_text = (
+                            " Rate limit resets at "
+                            + datetime.fromtimestamp(
+                                int(reset), tz=timezone.utc
+                            ).isoformat()
+                            + "."
+                        )
+                    except (TypeError, ValueError, OverflowError):
+                        pass
+                raise ProjectsError(
+                    f"GitHub API rate limit/request limit reached "
+                    f"(HTTP {error.code}, remaining={remaining or 'unknown'})."
+                    f"{reset_text}"
+                ) from error
             raise ProjectsError(
-                f"GitHub API rate limit/request limit reached "
-                f"(HTTP {error.code}, remaining={remaining or 'unknown'})."
-                f"{reset_text}"
+                f"GitHub API request failed with HTTP {error.code}."
             ) from error
-        raise ProjectsError(
-            f"GitHub API request failed with HTTP {error.code}."
-        ) from error
-    except (TimeoutError, OSError) as error:
-        raise ProjectsError(f"GitHub API network failure: {error}") from error
-    except URLError as error:
-        raise ProjectsError(f"GitHub API network failure: {error.reason}") from error
-    except json.JSONDecodeError as error:
-        raise ProjectsError("GitHub API returned invalid JSON.") from error
+        except (TimeoutError, OSError) as error:
+            if attempt < MAX_API_ATTEMPTS:
+                time.sleep(_retry_delay_seconds(attempt))
+                continue
+            raise ProjectsError(f"GitHub API network failure: {error}") from error
+        except URLError as error:
+            if attempt < MAX_API_ATTEMPTS:
+                time.sleep(_retry_delay_seconds(attempt))
+                continue
+            raise ProjectsError(f"GitHub API network failure: {error.reason}") from error
+        except json.JSONDecodeError as error:
+            raise ProjectsError("GitHub API returned invalid JSON.") from error
 
     if not isinstance(data, list) or any(not isinstance(item, dict) for item in data):
         raise ProjectsError("GitHub API returned an invalid repository page.")
