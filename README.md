@@ -1,1 +1,1 @@
-<div align="center"><img src="assets/hero.svg" width="100%" alt="Rokith - AI and Data Science Student" align="top"/></div>
+<div align="center"><img src="assets/hero.svg" width="100%" alt="Rokith - AI and Data Science Student" align="top"/><img src="assets/stack.svg" width="100%" alt="Animated Tech Stack and Tools" align="top"/></div>
