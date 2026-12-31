@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import re
 import sys
 import xml.etree.ElementTree as ET
+from collections import deque
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
@@ -25,9 +27,18 @@ CONTRIBUTIONS_IMAGE_TAG = (
 )
 GRID_COLUMNS = 53
 GRID_ROWS = 7
+GRID_ORIGIN_X = 34.75
+GRID_ORIGIN_Y = 44.0
 GRID_STEP_X = 15.0
 GRID_STEP_Y = 14.0
+CELL_SIZE = 10.5
+CELL_CENTER_OFFSET = CELL_SIZE / 2.0
+SNAKE_ENTRY_X = 26.0
+SNAKE_EXIT_X = 838.0
+SNAKE_BODY_LENGTH = 84.0
+CORNER_RADIUS = 5.0
 SNAKE_DURATION = "32.0s"
+RESET_START_FRACTION = 0.975
 PALETTE = ("#151515", "#262626", "#454545", "#737373", "#A3A3A3")
 LEVEL_INDEX = {
     "NONE": 0,
@@ -243,13 +254,215 @@ def _grid_groups(root: ET.Element) -> tuple[ET.Element, ET.Element, ET.Element]:
     return base_grid, activity_grid, snake
 
 
-def _overlay_key_times(cell: GridCell) -> str:
-    snake_step = cell.row * GRID_COLUMNS + (
-        cell.column if cell.row % 2 == 0 else GRID_COLUMNS - 1 - cell.column
+def _cell_center(column: int, row: int) -> tuple[float, float]:
+    return (
+        GRID_ORIGIN_X + column * GRID_STEP_X + CELL_CENTER_OFFSET,
+        GRID_ORIGIN_Y + row * GRID_STEP_Y + CELL_CENTER_OFFSET,
     )
-    start = 0.002 + snake_step / (GRID_COLUMNS * GRID_ROWS - 1) * 0.94
-    end = start + 0.006
-    return f"0;{start:.4f};{end:.4f};0.965;1"
+
+
+def _bfs_shortest_path(
+    start: tuple[int, int],
+    targets: set[tuple[int, int]],
+) -> list[tuple[int, int]]:
+    if start in targets:
+        return [start]
+    queue: deque[tuple[int, int]] = deque([start])
+    parent: dict[tuple[int, int], tuple[int, int] | None] = {start: None}
+    directions = ((1, 0), (-1, 0), (0, 1), (0, -1))
+    best_target: tuple[int, int] | None = None
+    best_distance: int | None = None
+    distances: dict[tuple[int, int], int] = {start: 0}
+
+    while queue:
+        col, row = queue.popleft()
+        dist = distances[(col, row)]
+        if best_distance is not None and dist > best_distance:
+            break
+        if (col, row) in targets:
+            if (
+                best_target is None
+                or dist < best_distance  # type: ignore[operator]
+                or (dist == best_distance and (row, col) < (best_target[1], best_target[0]))
+            ):
+                best_target = (col, row)
+                best_distance = dist
+            continue
+        for dc, dr in directions:
+            nc, nr = col + dc, row + dr
+            if not (0 <= nc < GRID_COLUMNS and 0 <= nr < GRID_ROWS):
+                continue
+            nxt = (nc, nr)
+            if nxt in parent:
+                continue
+            parent[nxt] = (col, row)
+            distances[nxt] = dist + 1
+            queue.append(nxt)
+
+    if best_target is None:
+        raise ContributionsError("Could not find a valid path to an occupied cell.")
+    path: list[tuple[int, int]] = []
+    node: tuple[int, int] | None = best_target
+    while node is not None:
+        path.append(node)
+        node = parent[node]
+    path.reverse()
+    return path
+
+
+def plan_snake_waypoints(
+    occupied: set[tuple[int, int]],
+) -> tuple[list[tuple[int, int]], dict[tuple[int, int], int]]:
+    """Return orthogonal 4-neighbor grid waypoints visiting every occupied cell."""
+    for col, row in occupied:
+        if not (0 <= col < GRID_COLUMNS and 0 <= row < GRID_ROWS):
+            raise ContributionsError("Occupied contribution cell is outside the grid.")
+
+    if not occupied:
+        waypoints = [(col, 0) for col in range(GRID_COLUMNS)]
+        return waypoints, {}
+
+    current = (0, 0)
+    remaining = set(occupied)
+    waypoints: list[tuple[int, int]] = [current]
+    first_visit_index: dict[tuple[int, int], int] = {}
+
+    if current in remaining:
+        remaining.remove(current)
+        first_visit_index[current] = 0
+
+    while remaining:
+        segment = _bfs_shortest_path(current, remaining)
+        for step in segment[1:]:
+            waypoints.append(step)
+            if step in remaining:
+                remaining.remove(step)
+                first_visit_index[step] = len(waypoints) - 1
+        current = segment[-1]
+
+    # Exit cleanly to the right edge along the current row.
+    exit_col = GRID_COLUMNS - 1
+    while current[0] < exit_col:
+        current = (current[0] + 1, current[1])
+        waypoints.append(current)
+
+    return waypoints, first_visit_index
+
+
+def _quad_bezier_length(
+    p0: tuple[float, float],
+    p1: tuple[float, float],
+    p2: tuple[float, float],
+    steps: int = 16,
+) -> float:
+    length = 0.0
+    prev = p0
+    for index in range(1, steps + 1):
+        t = index / steps
+        mt = 1.0 - t
+        x = mt * mt * p0[0] + 2.0 * mt * t * p1[0] + t * t * p2[0]
+        y = mt * mt * p0[1] + 2.0 * mt * t * p1[1] + t * t * p2[1]
+        length += math.hypot(x - prev[0], y - prev[1])
+        prev = (x, y)
+    return length
+
+
+def _compress_corners(points: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    if len(points) <= 2:
+        return list(points)
+    corners = [points[0]]
+    for index in range(1, len(points) - 1):
+        prev_x, prev_y = corners[-1]
+        cur_x, cur_y = points[index]
+        next_x, next_y = points[index + 1]
+        dx1, dy1 = cur_x - prev_x, cur_y - prev_y
+        dx2, dy2 = next_x - cur_x, next_y - cur_y
+        if (dx1 == 0.0 and dx2 == 0.0) or (dy1 == 0.0 and dy2 == 0.0):
+            continue
+        corners.append(points[index])
+    corners.append(points[-1])
+    return corners
+
+
+def build_snake_animation(
+    occupied: set[tuple[int, int]],
+) -> tuple[str, float, str, dict[tuple[int, int], float]]:
+    """Build smooth rounded SVG path, total length, duration, and hit fractions."""
+    waypoints, _ = plan_snake_waypoints(occupied)
+
+    # Exact center-to-center coordinates including off-grid entry and exit.
+    first_y = _cell_center(*waypoints[0])[1]
+    last_y = _cell_center(*waypoints[-1])[1]
+    raw_points: list[tuple[float, float]] = [(SNAKE_ENTRY_X, first_y)]
+    raw_points.extend(_cell_center(col, row) for col, row in waypoints)
+    raw_points.append((SNAKE_EXIT_X, last_y))
+
+    # Measure exact cumulative distance along orthogonal segments at each cell center.
+    cumulative_by_index: list[float] = [0.0]
+    for index in range(1, len(raw_points)):
+        prev_x, prev_y = raw_points[index - 1]
+        cur_x, cur_y = raw_points[index]
+        cumulative_by_index.append(
+            cumulative_by_index[-1] + math.hypot(cur_x - prev_x, cur_y - prev_y)
+        )
+
+    # Build smooth rounded corner SVG path and track arc length.
+    corners = _compress_corners(raw_points)
+    commands: list[str] = [f"M {corners[0][0]:.2f} {corners[0][1]:.2f}"]
+    pos = corners[0]
+    rounded_length = 0.0
+    for index in range(1, len(corners) - 1):
+        prev_pt = corners[index - 1]
+        cur_pt = corners[index]
+        next_pt = corners[index + 1]
+        len_in = math.hypot(cur_pt[0] - prev_pt[0], cur_pt[1] - prev_pt[1])
+        len_out = math.hypot(next_pt[0] - cur_pt[0], next_pt[1] - cur_pt[1])
+        radius = min(CORNER_RADIUS, len_in / 2.0, len_out / 2.0)
+        if radius > 0.01:
+            ux1 = (cur_pt[0] - prev_pt[0]) / len_in
+            uy1 = (cur_pt[1] - prev_pt[1]) / len_in
+            ux2 = (next_pt[0] - cur_pt[0]) / len_out
+            uy2 = (next_pt[1] - cur_pt[1]) / len_out
+            p_start = (cur_pt[0] - ux1 * radius, cur_pt[1] - uy1 * radius)
+            p_end = (cur_pt[0] + ux2 * radius, cur_pt[1] + uy2 * radius)
+            commands.append(f"L {p_start[0]:.2f} {p_start[1]:.2f}")
+            rounded_length += math.hypot(p_start[0] - pos[0], p_start[1] - pos[1])
+            commands.append(
+                f"Q {cur_pt[0]:.2f} {cur_pt[1]:.2f} {p_end[0]:.2f} {p_end[1]:.2f}"
+            )
+            rounded_length += _quad_bezier_length(p_start, cur_pt, p_end)
+            pos = p_end
+        else:
+            commands.append(f"L {cur_pt[0]:.2f} {cur_pt[1]:.2f}")
+            rounded_length += math.hypot(cur_pt[0] - pos[0], cur_pt[1] - pos[1])
+            pos = cur_pt
+
+    last_pt = corners[-1]
+    commands.append(f"L {last_pt[0]:.2f} {last_pt[1]:.2f}")
+    rounded_length += math.hypot(last_pt[0] - pos[0], last_pt[1] - pos[1])
+    path_d = " ".join(commands)
+
+    # Map each occupied cell to its exact normalized arrival time along the path.
+    raw_total = cumulative_by_index[-1]
+    hit_fractions: dict[tuple[int, int], float] = {}
+    for idx, cell_pos in enumerate(waypoints):
+        if cell_pos in occupied and cell_pos not in hit_fractions:
+            # raw_points index is idx + 1 because of the off-grid entry point.
+            s = cumulative_by_index[idx + 1]
+            # Scale proportionally onto the rounded path and keep a brief empty hold.
+            fraction = (s / raw_total) * 0.94 if raw_total > 0 else 0.0
+            hit_fractions[cell_pos] = max(0.002, min(0.955, fraction))
+
+    duration_s = round(max(12.0, min(32.0, rounded_length / 85.0)), 1)
+    duration = f"{duration_s:.1f}s"
+    return path_d, rounded_length, duration, hit_fractions
+
+
+def _overlay_key_times(hit_fraction: float) -> str:
+    start = max(0.001, min(0.955, hit_fraction - 0.003))
+    end = max(start + 0.001, min(0.965, hit_fraction + 0.004))
+    reset_start = max(end + 0.005, RESET_START_FRACTION)
+    return f"0;{start:.4f};{end:.4f};{reset_start:.4f};1"
 
 
 def _metadata(root: ET.Element, status: str) -> None:
@@ -280,30 +493,33 @@ def generate_svg(
     ) != ("860", "150", "0 0 860 150"):
         raise ContributionsError("Approved contribution reference must be 860 by 150 pixels.")
 
-    base_grid, activity_grid, _ = _grid_groups(root)
+    base_grid, activity_grid, snake = _grid_groups(root)
     start = grid_start or grid_start_date(today)
     cells = build_grid(daily or {}, start, today)
     cell_by_position = {(cell.row, cell.column): cell for cell in cells}
+    occupied = {(cell.column, cell.row) for cell in cells if cell.count > 0}
+    path_d, total_length, duration, hit_fractions = build_snake_animation(occupied)
     template_cells = list(base_grid)
     if len(template_cells) != GRID_COLUMNS * GRID_ROWS:
         raise ContributionsError("Approved reference must contain exactly 371 grid cells.")
 
     for template in template_cells:
         try:
-            column = round((float(template.get("x", "")) - 34.75) / GRID_STEP_X)
-            row = round((float(template.get("y", "")) - 44.0) / GRID_STEP_Y)
+            column = round((float(template.get("x", "")) - GRID_ORIGIN_X) / GRID_STEP_X)
+            row = round((float(template.get("y", "")) - GRID_ORIGIN_Y) / GRID_STEP_Y)
         except ValueError as error:
             raise ContributionsError("Approved grid contains invalid cell coordinates.") from error
         cell = cell_by_position.get((row, column))
         if cell is None:
             raise ContributionsError("Approved grid contains a missing or duplicate cell.")
-        template.set("fill", PALETTE[LEVEL_INDEX[cell.level]])
+        # Base grid is always the empty-cell color so consumed overlays reveal empty cells.
+        template.set("fill", PALETTE[0])
 
     for child in list(activity_grid):
         activity_grid.remove(child)
     for template in template_cells:
-        column = round((float(template.get("x", "")) - 34.75) / GRID_STEP_X)
-        row = round((float(template.get("y", "")) - 44.0) / GRID_STEP_Y)
+        column = round((float(template.get("x", "")) - GRID_ORIGIN_X) / GRID_STEP_X)
+        row = round((float(template.get("y", "")) - GRID_ORIGIN_Y) / GRID_STEP_Y)
         cell = cell_by_position[(row, column)]
         if cell.count == 0:
             continue
@@ -318,11 +534,38 @@ def generate_svg(
             {
                 "attributeName": "opacity",
                 "values": "1;1;0;0;1",
-                "keyTimes": _overlay_key_times(cell),
-                "dur": SNAKE_DURATION,
+                "keyTimes": _overlay_key_times(hit_fractions[(column, row)]),
+                "dur": duration,
                 "repeatCount": "indefinite",
             },
         )
+
+    # Update snake path and lock body leading edge to animateMotion head position.
+    snake_path = next(
+        (
+            node
+            for node in snake.iter(f"{{{SVG_NS}}}path")
+            if node.find(f"{{{SVG_NS}}}animate") is not None
+        ),
+        None,
+    )
+    head_motion = snake.find(f".//{{{SVG_NS}}}animateMotion")
+    if snake_path is None or head_motion is None:
+        raise ContributionsError("Approved reference is missing snake animation elements.")
+    dash_gap = total_length + 200.0
+    snake_path.set("d", path_d)
+    snake_path.set("stroke-dasharray", f"{SNAKE_BODY_LENGTH:.1f} {dash_gap:.1f}")
+    snake_path.set("stroke-dashoffset", f"{SNAKE_BODY_LENGTH:.1f}")
+    snake_animation = snake_path.find(f"{{{SVG_NS}}}animate")
+    assert snake_animation is not None
+    snake_animation.set("from", f"{SNAKE_BODY_LENGTH:.1f}")
+    snake_animation.set("to", f"{SNAKE_BODY_LENGTH - total_length:.1f}")
+    snake_animation.set("dur", duration)
+    snake_animation.set("repeatCount", "indefinite")
+    head_motion.set("path", path_d)
+    head_motion.set("dur", duration)
+    head_motion.set("rotate", "auto")
+    head_motion.set("repeatCount", "indefinite")
 
     preview = daily is None
     if preview:
@@ -398,32 +641,17 @@ def validate_svg(svg_bytes: bytes) -> ET.Element:
     positions: set[tuple[int, int]] = set()
     for cell in base_cells:
         try:
-            column = round((float(cell.get("x", "")) - 34.75) / GRID_STEP_X)
-            row = round((float(cell.get("y", "")) - 44.0) / GRID_STEP_Y)
+            column = round((float(cell.get("x", "")) - GRID_ORIGIN_X) / GRID_STEP_X)
+            row = round((float(cell.get("y", "")) - GRID_ORIGIN_Y) / GRID_STEP_Y)
         except ValueError as error:
             raise ContributionsError("Contribution grid has invalid cell coordinates.") from error
         if not (0 <= column < GRID_COLUMNS and 0 <= row < GRID_ROWS):
             raise ContributionsError("Contribution grid cell is outside the 53 by 7 layout.")
-        if (row, column) in positions or cell.get("fill") not in PALETTE:
-            raise ContributionsError("Contribution grid has duplicate or invalid cells.")
+        if (row, column) in positions or cell.get("fill") != PALETTE[0]:
+            raise ContributionsError("Contribution grid base cells must use the empty-cell color.")
         positions.add((row, column))
     if len(positions) != GRID_COLUMNS * GRID_ROWS:
         raise ContributionsError("Contribution grid is incomplete.")
-
-    overlays = list(activity_grid)
-    for node in overlays:
-        animation = node.find(f"{{{SVG_NS}}}animate")
-        if (
-            node.tag != f"{{{SVG_NS}}}rect"
-            or node.get("fill") not in PALETTE[1:]
-            or animation is None
-            or animation.get("attributeName") != "opacity"
-            or animation.get("dur") != SNAKE_DURATION
-            or animation.get("repeatCount") != "indefinite"
-        ):
-            raise ContributionsError("Contribution activity overlays are invalid.")
-    if len(overlays) > GRID_COLUMNS * GRID_ROWS:
-        raise ContributionsError("Contribution activity overlays exceed the grid.")
 
     snake_path = next(
         (
@@ -439,6 +667,37 @@ def validate_svg(svg_bytes: bytes) -> ET.Element:
         else None
     )
     head_motion = snake.find(f".//{{{SVG_NS}}}animateMotion")
+    expected_dur = snake_animation.get("dur") if snake_animation is not None else None
+
+    overlays = list(activity_grid)
+    for node in overlays:
+        animation = node.find(f"{{{SVG_NS}}}animate")
+        if (
+            node.tag != f"{{{SVG_NS}}}rect"
+            or node.get("fill") not in PALETTE[1:]
+            or animation is None
+            or animation.get("attributeName") != "opacity"
+            or animation.get("values") != "1;1;0;0;1"
+            or animation.get("dur") != expected_dur
+            or animation.get("repeatCount") != "indefinite"
+        ):
+            raise ContributionsError("Contribution activity overlays are invalid.")
+        key_times_raw = (animation.get("keyTimes") or "").split(";")
+        if len(key_times_raw) != 5:
+            raise ContributionsError("Contribution overlay keyTimes must contain 5 stops.")
+        try:
+            key_times = [float(value) for value in key_times_raw]
+        except ValueError as error:
+            raise ContributionsError("Contribution overlay keyTimes must be numeric.") from error
+        if (
+            key_times[0] != 0.0
+            or key_times[-1] != 1.0
+            or any(key_times[i] >= key_times[i + 1] for i in range(len(key_times) - 1))
+        ):
+            raise ContributionsError("Contribution overlay keyTimes must strictly increase from 0 to 1.")
+    if len(overlays) > GRID_COLUMNS * GRID_ROWS:
+        raise ContributionsError("Contribution activity overlays exceed the grid.")
+
     head = next(
         (
             node
@@ -467,14 +726,15 @@ def validate_svg(svg_bytes: bytes) -> ET.Element:
         snake_path is None
         or snake_path.get("stroke") != "#F5F5F5"
         or snake_path.get("stroke-width") != "5.5"
-        or float(snake_path.get("stroke-dasharray", "0").split()[0]) != 84.0
+        or float(snake_path.get("stroke-dasharray", "0").split()[0]) != SNAKE_BODY_LENGTH
         or snake_animation is None
         or snake_animation.get("attributeName") != "stroke-dashoffset"
-        or snake_animation.get("dur") != SNAKE_DURATION
+        or not expected_dur
         or snake_animation.get("repeatCount") != "indefinite"
         or head_motion is None
-        or head_motion.get("dur") != SNAKE_DURATION
+        or head_motion.get("dur") != expected_dur
         or head_motion.get("repeatCount") != "indefinite"
+        or head_motion.get("path") != snake_path.get("d")
         or head_rect is None
         or head_rect.get("width") != "9"
         or head_rect.get("height") != "7.6"

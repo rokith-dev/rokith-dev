@@ -161,17 +161,82 @@ class GenerateContributionsTests(unittest.TestCase):
             if cell.get("x") == "64.75" and cell.get("y") == "72.00"
         )
 
-        self.assertEqual(active_cell.get("fill"), "#737373")
+        self.assertEqual(active_cell.get("fill"), contributions.PALETTE[0])
         self.assertEqual(len(list(activity_grid)), 1)
-        self.assertEqual(list(activity_grid)[0].get("fill"), "#737373")
-        self.assertTrue(
-            any(
-                node.tag == f"{{{contributions.SVG_NS}}}animateMotion"
-                for node in snake.iter()
-            )
+        overlay = list(activity_grid)[0]
+        self.assertEqual(overlay.get("fill"), "#737373")
+        overlay_anim = overlay.find(f"{{{contributions.SVG_NS}}}animate")
+        self.assertIsNotNone(overlay_anim)
+        self.assertEqual(overlay_anim.get("values"), "1;1;0;0;1")
+        self.assertEqual(overlay_anim.get("repeatCount"), "indefinite")
+        snake_path = next(
+            node
+            for node in snake.iter(f"{{{contributions.SVG_NS}}}path")
+            if node.find(f"{{{contributions.SVG_NS}}}animate") is not None
         )
-        self.assertIn(b"stroke-dasharray=\"84.0 5823.9\"", svg)
+        snake_anim = snake_path.find(f"{{{contributions.SVG_NS}}}animate")
+        head_motion = snake.find(f".//{{{contributions.SVG_NS}}}animateMotion")
+        self.assertIsNotNone(snake_anim)
+        self.assertIsNotNone(head_motion)
+        self.assertEqual(overlay_anim.get("dur"), snake_anim.get("dur"))
+        self.assertEqual(head_motion.get("dur"), snake_anim.get("dur"))
+        self.assertEqual(head_motion.get("rotate"), "auto")
+        self.assertEqual(head_motion.get("path"), snake_path.get("d"))
+        self.assertEqual(
+            float(snake_path.get("stroke-dasharray", "0").split()[0]),
+            contributions.SNAKE_BODY_LENGTH,
+        )
         self.assertIn(b"repeatCount=\"indefinite\"", svg)
+
+    def test_snake_path_is_orthogonal_in_bounds_and_covers_all_occupied_cells(self) -> None:
+        occupied = {(2, 0), (2, 5), (10, 3), (25, 6), (40, 1), (52, 4)}
+        waypoints, first_visit = contributions.plan_snake_waypoints(occupied)
+
+        self.assertEqual(set(first_visit), occupied)
+        for col, row in waypoints:
+            self.assertGreaterEqual(col, 0)
+            self.assertLess(col, contributions.GRID_COLUMNS)
+            self.assertGreaterEqual(row, 0)
+            self.assertLess(row, contributions.GRID_ROWS)
+        for (c1, r1), (c2, r2) in zip(waypoints, waypoints[1:]):
+            self.assertEqual(abs(c1 - c2) + abs(r1 - r2), 1)
+        self.assertEqual(waypoints[-1][0], contributions.GRID_COLUMNS - 1)
+
+    def test_consumption_timing_is_ordered_and_resets_at_loop_end(self) -> None:
+        occupied = {(5, 0), (15, 0), (15, 6)}
+        _, total_length, duration, hit_fractions = contributions.build_snake_animation(occupied)
+        self.assertGreater(total_length, 0.0)
+        self.assertTrue(duration.endswith("s"))
+        self.assertLess(hit_fractions[(5, 0)], hit_fractions[(15, 0)])
+        self.assertLess(hit_fractions[(15, 0)], hit_fractions[(15, 6)])
+
+        for cell in occupied:
+            times = [
+                float(value)
+                for value in contributions._overlay_key_times(hit_fractions[cell]).split(";")
+            ]
+            self.assertEqual(len(times), 5)
+            self.assertEqual(times[0], 0.0)
+            self.assertEqual(times[-1], 1.0)
+            self.assertTrue(all(times[i] < times[i + 1] for i in range(4)))
+            self.assertLess(times[1], hit_fractions[cell])
+            self.assertGreater(times[2], hit_fractions[cell])
+            self.assertGreaterEqual(times[3], contributions.RESET_START_FRACTION)
+
+    def test_empty_contribution_calendar_generates_valid_svg(self) -> None:
+        today = date(2026, 6, 1)
+        svg = contributions.generate_svg(
+            {},
+            today,
+            contributions.grid_start_date(today),
+        )
+        root = contributions.validate_svg(svg)
+        base_grid, activity_grid, _ = contributions._grid_groups(root)
+        self.assertEqual(
+            {cell.get("fill") for cell in list(base_grid)},
+            {contributions.PALETTE[0]},
+        )
+        self.assertEqual(list(activity_grid), [])
 
     def test_readme_adds_snake_immediately_after_core_inside_container(self) -> None:
         readme = (
