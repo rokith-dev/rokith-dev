@@ -124,6 +124,11 @@ class AutomationHardeningTests(unittest.TestCase):
                 self.assertIn("concurrency:", text)
                 self.assertIn("git rebase --abort", text)
                 self.assertIn('python-version: "3.12"', text)
+                self.assertIn("uses: actions/checkout@v5", text)
+                self.assertIn("uses: actions/setup-python@v6", text)
+                self.assertNotIn("cache: none", text)
+                self.assertNotIn("cache: 'none'", text)
+                self.assertNotIn('cache: "none"', text)
                 self.assertNotIn("--force", text)
 
 
