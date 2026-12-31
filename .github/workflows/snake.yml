@@ -2,7 +2,7 @@ name: Update Contribution Snake
 
 on:
   schedule:
-    - cron: "0 0 * * *"
+    - cron: "25 0 * * *"
   workflow_dispatch:
 
 permissions:
@@ -24,7 +24,11 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.x"
+          python-version: "3.12"
+          cache: none
+
+      - name: Run contribution tests
+        run: python -m unittest tests.test_generate_contributions -v
 
       - name: Generate and validate live contribution SVG
         env:
@@ -35,14 +39,29 @@ jobs:
       - name: Commit changed contribution SVG
         shell: bash
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          set -euo pipefail
           git add -- assets/contributions.svg
           if git diff --cached --quiet -- assets/contributions.svg; then
             echo "Contribution SVG is unchanged."
             exit 0
           fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "chore: update contribution snake [skip ci]"
-          git fetch origin "$GITHUB_REF_NAME"
-          git rebase "origin/$GITHUB_REF_NAME"
-          git push origin "HEAD:$GITHUB_REF_NAME"
+          branch="${GITHUB_REF_NAME}"
+
+          for attempt in 1 2 3; do
+            git fetch origin "$branch"
+            if ! git rebase "origin/$branch"; then
+              git rebase --abort || true
+              echo "::error::Contribution snake update conflicts with remote changes; rerun the workflow after resolving the conflict."
+              exit 1
+            fi
+            if git push origin "HEAD:$branch"; then
+              exit 0
+            fi
+            sleep "$((attempt * 2))"
+          done
+
+          echo "::error::Could not push contribution snake update after three attempts."
+          exit 1
