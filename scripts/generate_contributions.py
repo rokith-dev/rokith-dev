@@ -37,8 +37,6 @@ SNAKE_ENTRY_X = 26.0
 SNAKE_EXIT_X = 838.0
 SNAKE_BODY_LENGTH = 84.0
 CORNER_RADIUS = 5.0
-SNAKE_DURATION = "32.0s"
-RESET_START_FRACTION = 0.975
 PALETTE = ("#151515", "#262626", "#454545", "#737373", "#A3A3A3")
 LEVEL_INDEX = {
     "NONE": 0,
@@ -367,91 +365,79 @@ def _quad_bezier_length(
     return length
 
 
-def _compress_corners(points: list[tuple[float, float]]) -> list[tuple[float, float]]:
-    if len(points) <= 2:
-        return list(points)
-    corners = [points[0]]
-    for index in range(1, len(points) - 1):
-        prev_x, prev_y = corners[-1]
-        cur_x, cur_y = points[index]
-        next_x, next_y = points[index + 1]
-        dx1, dy1 = cur_x - prev_x, cur_y - prev_y
-        dx2, dy2 = next_x - cur_x, next_y - cur_y
-        if (dx1 == 0.0 and dx2 == 0.0) or (dy1 == 0.0 and dy2 == 0.0):
-            continue
-        corners.append(points[index])
-    corners.append(points[-1])
-    return corners
-
-
 def build_snake_animation(
     occupied: set[tuple[int, int]],
 ) -> tuple[str, float, str, dict[tuple[int, int], float]]:
-    """Build smooth rounded SVG path, total length, duration, and hit fractions."""
-    waypoints, _ = plan_snake_waypoints(occupied)
+    """Build the snake path and exact occupied-cell arrival fractions."""
+    waypoints, first_visit = plan_snake_waypoints(occupied)
 
-    # Exact center-to-center coordinates including off-grid entry and exit.
     first_y = _cell_center(*waypoints[0])[1]
     last_y = _cell_center(*waypoints[-1])[1]
     raw_points: list[tuple[float, float]] = [(SNAKE_ENTRY_X, first_y)]
     raw_points.extend(_cell_center(col, row) for col, row in waypoints)
     raw_points.append((SNAKE_EXIT_X, last_y))
+    occupied_waypoints = {
+        waypoint_index + 1: cell
+        for cell, waypoint_index in first_visit.items()
+    }
 
-    # Measure exact cumulative distance along orthogonal segments at each cell center.
-    cumulative_by_index: list[float] = [0.0]
-    for index in range(1, len(raw_points)):
-        prev_x, prev_y = raw_points[index - 1]
-        cur_x, cur_y = raw_points[index]
-        cumulative_by_index.append(
-            cumulative_by_index[-1] + math.hypot(cur_x - prev_x, cur_y - prev_y)
+    commands: list[str] = [f"M {raw_points[0][0]:.2f} {raw_points[0][1]:.2f}"]
+    pos = raw_points[0]
+    rounded_length = 0.0
+    hit_distances: dict[tuple[int, int], float] = {}
+    for index in range(1, len(raw_points) - 1):
+        prev_pt, cur_pt, next_pt = raw_points[index - 1 : index + 2]
+        dx_in, dy_in = cur_pt[0] - prev_pt[0], cur_pt[1] - prev_pt[1]
+        dx_out, dy_out = next_pt[0] - cur_pt[0], next_pt[1] - cur_pt[1]
+        is_corner = not (
+            (dx_in == 0.0 and dx_out == 0.0)
+            or (dy_in == 0.0 and dy_out == 0.0)
         )
 
-    # Build smooth rounded corner SVG path and track arc length.
-    corners = _compress_corners(raw_points)
-    commands: list[str] = [f"M {corners[0][0]:.2f} {corners[0][1]:.2f}"]
-    pos = corners[0]
-    rounded_length = 0.0
-    for index in range(1, len(corners) - 1):
-        prev_pt = corners[index - 1]
-        cur_pt = corners[index]
-        next_pt = corners[index + 1]
-        len_in = math.hypot(cur_pt[0] - prev_pt[0], cur_pt[1] - prev_pt[1])
-        len_out = math.hypot(next_pt[0] - cur_pt[0], next_pt[1] - cur_pt[1])
-        radius = min(CORNER_RADIUS, len_in / 2.0, len_out / 2.0)
-        if radius > 0.01:
-            ux1 = (cur_pt[0] - prev_pt[0]) / len_in
-            uy1 = (cur_pt[1] - prev_pt[1]) / len_in
-            ux2 = (next_pt[0] - cur_pt[0]) / len_out
-            uy2 = (next_pt[1] - cur_pt[1]) / len_out
-            p_start = (cur_pt[0] - ux1 * radius, cur_pt[1] - uy1 * radius)
-            p_end = (cur_pt[0] + ux2 * radius, cur_pt[1] + uy2 * radius)
-            commands.append(f"L {p_start[0]:.2f} {p_start[1]:.2f}")
-            rounded_length += math.hypot(p_start[0] - pos[0], p_start[1] - pos[1])
-            commands.append(
-                f"Q {cur_pt[0]:.2f} {cur_pt[1]:.2f} {p_end[0]:.2f} {p_end[1]:.2f}"
-            )
-            rounded_length += _quad_bezier_length(p_start, cur_pt, p_end)
-            pos = p_end
-        else:
-            commands.append(f"L {cur_pt[0]:.2f} {cur_pt[1]:.2f}")
-            rounded_length += math.hypot(cur_pt[0] - pos[0], cur_pt[1] - pos[1])
-            pos = cur_pt
+        if is_corner and index not in occupied_waypoints:
+            len_in = math.hypot(dx_in, dy_in)
+            len_out = math.hypot(dx_out, dy_out)
+            radius = min(CORNER_RADIUS, len_in / 2.0, len_out / 2.0)
+            if radius > 0.01:
+                p_start = (
+                    cur_pt[0] - dx_in / len_in * radius,
+                    cur_pt[1] - dy_in / len_in * radius,
+                )
+                p_end = (
+                    cur_pt[0] + dx_out / len_out * radius,
+                    cur_pt[1] + dy_out / len_out * radius,
+                )
+                commands.append(f"L {p_start[0]:.2f} {p_start[1]:.2f}")
+                rounded_length += math.hypot(
+                    p_start[0] - pos[0],
+                    p_start[1] - pos[1],
+                )
+                commands.append(
+                    f"Q {cur_pt[0]:.2f} {cur_pt[1]:.2f} "
+                    f"{p_end[0]:.2f} {p_end[1]:.2f}"
+                )
+                rounded_length += _quad_bezier_length(p_start, cur_pt, p_end)
+                pos = p_end
+                continue
 
-    last_pt = corners[-1]
+        commands.append(f"L {cur_pt[0]:.2f} {cur_pt[1]:.2f}")
+        rounded_length += math.hypot(cur_pt[0] - pos[0], cur_pt[1] - pos[1])
+        pos = cur_pt
+        cell = occupied_waypoints.get(index)
+        if cell is not None:
+            hit_distances[cell] = rounded_length
+
+    last_pt = raw_points[-1]
     commands.append(f"L {last_pt[0]:.2f} {last_pt[1]:.2f}")
     rounded_length += math.hypot(last_pt[0] - pos[0], last_pt[1] - pos[1])
     path_d = " ".join(commands)
 
-    # Map each occupied cell to its exact normalized arrival time along the path.
-    raw_total = cumulative_by_index[-1]
-    hit_fractions: dict[tuple[int, int], float] = {}
-    for idx, cell_pos in enumerate(waypoints):
-        if cell_pos in occupied and cell_pos not in hit_fractions:
-            # raw_points index is idx + 1 because of the off-grid entry point.
-            s = cumulative_by_index[idx + 1]
-            # Scale proportionally onto the rounded path and keep a brief empty hold.
-            fraction = (s / raw_total) * 0.94 if raw_total > 0 else 0.0
-            hit_fractions[cell_pos] = max(0.002, min(0.955, fraction))
+    if rounded_length <= 0 or set(hit_distances) != occupied:
+        raise ContributionsError("Snake path did not measure every occupied cell.")
+    hit_fractions = {
+        cell: distance / rounded_length
+        for cell, distance in hit_distances.items()
+    }
 
     duration_s = round(max(12.0, min(32.0, rounded_length / 85.0)), 1)
     duration = f"{duration_s:.1f}s"
@@ -459,10 +445,11 @@ def build_snake_animation(
 
 
 def _overlay_key_times(hit_fraction: float) -> str:
-    start = max(0.001, min(0.955, hit_fraction - 0.003))
-    end = max(start + 0.001, min(0.965, hit_fraction + 0.004))
-    reset_start = max(end + 0.005, RESET_START_FRACTION)
-    return f"0;{start:.4f};{end:.4f};{reset_start:.4f};1"
+    hit = round(hit_fraction, 6)
+    fade_end = round(min(0.999999, hit + 0.003), 6)
+    if hit <= 0.0 or fade_end <= hit or hit >= 1.0:
+        raise ContributionsError("Contribution cell hit time is outside the animation cycle.")
+    return f"0;{hit:.6f};{fade_end:.6f};1"
 
 
 def _metadata(root: ET.Element, status: str) -> None:
@@ -533,7 +520,7 @@ def generate_svg(
             f"{{{SVG_NS}}}animate",
             {
                 "attributeName": "opacity",
-                "values": "1;1;0;0;1",
+                "values": "1;1;0;0",
                 "keyTimes": _overlay_key_times(hit_fractions[(column, row)]),
                 "dur": duration,
                 "repeatCount": "indefinite",
@@ -677,14 +664,14 @@ def validate_svg(svg_bytes: bytes) -> ET.Element:
             or node.get("fill") not in PALETTE[1:]
             or animation is None
             or animation.get("attributeName") != "opacity"
-            or animation.get("values") != "1;1;0;0;1"
+            or animation.get("values") != "1;1;0;0"
             or animation.get("dur") != expected_dur
             or animation.get("repeatCount") != "indefinite"
         ):
             raise ContributionsError("Contribution activity overlays are invalid.")
         key_times_raw = (animation.get("keyTimes") or "").split(";")
-        if len(key_times_raw) != 5:
-            raise ContributionsError("Contribution overlay keyTimes must contain 5 stops.")
+        if len(key_times_raw) != 4:
+            raise ContributionsError("Contribution overlay keyTimes must contain 4 stops.")
         try:
             key_times = [float(value) for value in key_times_raw]
         except ValueError as error:
@@ -692,6 +679,8 @@ def validate_svg(svg_bytes: bytes) -> ET.Element:
         if (
             key_times[0] != 0.0
             or key_times[-1] != 1.0
+            or key_times[1] <= 0.0
+            or key_times[2] <= key_times[1]
             or any(key_times[i] >= key_times[i + 1] for i in range(len(key_times) - 1))
         ):
             raise ContributionsError("Contribution overlay keyTimes must strictly increase from 0 to 1.")

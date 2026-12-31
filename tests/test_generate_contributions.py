@@ -167,8 +167,15 @@ class GenerateContributionsTests(unittest.TestCase):
         self.assertEqual(overlay.get("fill"), "#737373")
         overlay_anim = overlay.find(f"{{{contributions.SVG_NS}}}animate")
         self.assertIsNotNone(overlay_anim)
-        self.assertEqual(overlay_anim.get("values"), "1;1;0;0;1")
+        self.assertEqual(overlay_anim.get("values"), "1;1;0;0")
         self.assertEqual(overlay_anim.get("repeatCount"), "indefinite")
+        key_times = [
+            float(value)
+            for value in (overlay_anim.get("keyTimes") or "").split(";")
+        ]
+        hit_fraction = contributions.build_snake_animation({(2, 2)})[3][(2, 2)]
+        self.assertEqual(key_times[1], round(hit_fraction, 6))
+        self.assertGreater(key_times[2], key_times[1])
         snake_path = next(
             node
             for node in snake.iter(f"{{{contributions.SVG_NS}}}path")
@@ -201,8 +208,14 @@ class GenerateContributionsTests(unittest.TestCase):
         for (c1, r1), (c2, r2) in zip(waypoints, waypoints[1:]):
             self.assertEqual(abs(c1 - c2) + abs(r1 - r2), 1)
         self.assertEqual(waypoints[-1][0], contributions.GRID_COLUMNS - 1)
+        hit_fractions = contributions.build_snake_animation(occupied)[3]
+        self.assertEqual(set(hit_fractions), occupied)
+        self.assertEqual(
+            sorted(hit_fractions, key=hit_fractions.get),
+            sorted(occupied, key=first_visit.get),
+        )
 
-    def test_consumption_timing_is_ordered_and_resets_at_loop_end(self) -> None:
+    def test_consumption_timing_stays_hidden_until_loop_reset(self) -> None:
         occupied = {(5, 0), (15, 0), (15, 6)}
         _, total_length, duration, hit_fractions = contributions.build_snake_animation(occupied)
         self.assertGreater(total_length, 0.0)
@@ -215,13 +228,11 @@ class GenerateContributionsTests(unittest.TestCase):
                 float(value)
                 for value in contributions._overlay_key_times(hit_fractions[cell]).split(";")
             ]
-            self.assertEqual(len(times), 5)
+            self.assertEqual(len(times), 4)
             self.assertEqual(times[0], 0.0)
             self.assertEqual(times[-1], 1.0)
-            self.assertTrue(all(times[i] < times[i + 1] for i in range(4)))
-            self.assertLess(times[1], hit_fractions[cell])
-            self.assertGreater(times[2], hit_fractions[cell])
-            self.assertGreaterEqual(times[3], contributions.RESET_START_FRACTION)
+            self.assertTrue(all(times[i] < times[i + 1] for i in range(3)))
+            self.assertEqual(times[1], round(hit_fractions[cell], 6))
 
     def test_empty_contribution_calendar_generates_valid_svg(self) -> None:
         today = date(2026, 6, 1)
