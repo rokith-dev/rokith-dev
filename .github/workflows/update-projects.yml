@@ -1,0 +1,110 @@
+name: Update Dynamic GitHub Projects
+
+on:
+  schedule:
+    - cron: "0 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-projects
+  cancel-in-progress: false
+
+jobs:
+  update-projects:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: none
+
+      - name: Run generator tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Generate projects SVG
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python scripts/generate_projects.py
+
+      - name: Validate generated SVG assets and README links
+        run: |
+          python - <<'PY'
+          import re
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          project_dir = Path("assets/projects")
+          files = sorted(project_dir.glob("*.svg"))
+          assert len(files) >= 2, "header/footer SVGs are missing"
+          cards = sorted(project_dir.glob("project-*.svg"))
+          assert len(cards) <= 6, "too many project cards"
+          assert (project_dir / "header.svg").is_file()
+          assert (project_dir / "footer.svg").is_file()
+          for path in files:
+              root = ET.parse(path).getroot()
+              assert root.tag.endswith("svg"), f"{path} is not SVG"
+              for element in root.iter():
+                  name = element.tag.rsplit("}", 1)[-1]
+                  assert name not in {"script", "foreignObject", "image", "a"}
+              styles = "".join(
+                  element.text or ""
+                  for element in root.iter()
+                  if element.tag.endswith("style")
+              ).lower()
+              assert "animation" not in styles
+              assert "@keyframes" not in styles
+              print(f"Validated {path} ({path.stat().st_size} bytes)")
+
+          footer = ET.parse(project_dir / "footer.svg").getroot()
+          assert footer.get("width") == "860"
+          assert footer.get("height") == "22"
+          assert footer.get("viewBox") == "0 0 860 22"
+          assert footer.get("aria-label") == "View all repositories on GitHub"
+          assert "Showing" in "".join(footer.itertext())
+          assert "View all repositories" in "".join(footer.itertext())
+          assert footer[0].get("fill") == "#000000"
+
+          readme = Path("README.md").read_text(encoding="utf-8")
+          start = "<!-- DYNAMIC-PROJECTS:START -->"
+          end = "<!-- DYNAMIC-PROJECTS:END -->"
+          assert readme.count(start) == readme.count(end) == 1
+          block = readme.split(start, 1)[1].split(end, 1)[0]
+          for path in cards:
+              assert f'src="{path.as_posix()}"' in block
+          assert block.count("<a href=") == len(cards) + 1
+          footer_link = (
+              '<a href="https://github.com/rokith-dev?tab=repositories">'
+              '<img src="assets/projects/footer.svg" width="100%" '
+              'alt="View all repositories" align="top"/></a>'
+          )
+          assert block.count(footer_link) == 1
+          assert (
+              '<a href="https://github.com/rokith-dev?tab=repositories">'
+              'View all repositories</a>'
+          ) not in block
+          PY
+
+      - name: Commit and push generated project cards and README
+        run: |
+          git add -A -- assets/projects README.md
+          if git ls-files --error-unmatch assets/projects.svg >/dev/null 2>&1; then
+            git add -u -- assets/projects.svg
+          fi
+          if git diff --cached --quiet; then
+            echo "Project assets and README are unchanged"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore: update dynamic GitHub projects [skip ci]"
+          branch="${GITHUB_REF_NAME}"
+          git fetch origin "$branch"
+          git rebase "origin/$branch"
+          git push origin "HEAD:$branch"
