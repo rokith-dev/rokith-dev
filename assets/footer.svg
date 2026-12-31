@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="75" viewBox="0 0 860 75" role="img" aria-label="Closing tag: rokith-dev. Learn. Build. Innovate.">
+  <path d="M0 0H860V67Q860 75 852 75H8Q0 75 0 67Z" fill="#000000"/>
+  <path d="M0 0.5H860" fill="none" stroke="#292929" stroke-width="1"/>
+  <text x="430" y="35" text-anchor="middle" font-family="'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="18">
+    <tspan fill="#737373">&lt;/</tspan><tspan fill="#FFFFFF" font-weight="500">rokith-dev</tspan><tspan fill="#737373">&gt;</tspan>
+  </text>
+  <text x="430" y="58" text-anchor="middle" font-family="'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="11" fill="#737373">Learn. Build. Innovate.</text>
+</svg>
