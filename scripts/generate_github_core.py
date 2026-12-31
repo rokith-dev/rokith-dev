@@ -5,6 +5,7 @@ import os
 import re
 import sys
 import tempfile
+import time as time_module
 import xml.etree.ElementTree as ET
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
@@ -39,14 +40,13 @@ query($login: String!, $from: DateTime!, $to: DateTime!) {
     contributionsCollection(
       from: $from
       to: $to
-      includePrivateContributions: true
     ) {
       contributionCalendar {
         weeks {
           contributionDays { date contributionCount }
         }
       }
-    hasAnyRestrictedContributions
+      hasAnyRestrictedContributions
     }
   }
 }
@@ -80,6 +80,31 @@ class CoreError(RuntimeError):
     pass
 
 
+MAX_API_ATTEMPTS = 3
+MAX_RETRY_DELAY_SECONDS = 16.0
+
+
+def _retry_delay_seconds(attempt: int, retry_after: str | None = None) -> float:
+    if retry_after is not None:
+        try:
+            delay = float(retry_after.strip())
+            if delay >= 0:
+                return min(delay, MAX_RETRY_DELAY_SECONDS)
+        except ValueError:
+            pass
+    return min(float(2 ** (attempt - 1)), MAX_RETRY_DELAY_SECONDS)
+
+
+def _is_retryable_http(error: HTTPError) -> bool:
+    if error.code == 429 or 500 <= error.code <= 599:
+        return True
+    if error.code == 403 and error.headers.get("X-RateLimit-Remaining") == "0":
+        return False
+    if error.code == 403 and error.headers.get("Retry-After"):
+        return True
+    return False
+
+
 def graphql_request(query: str, variables: dict) -> dict:
     token = (
         os.environ.get("GH_CORE_TOKEN", "").strip()
@@ -92,47 +117,56 @@ def graphql_request(query: str, variables: dict) -> dict:
             "GH_CORE_TOKEN repository secret."
         )
 
-    request = Request(
-        GRAPHQL_URL,
-        data=json.dumps({"query": query, "variables": variables}).encode("utf-8"),
-        headers={
-            "Accept": "application/vnd.github+json",
-            "Authorization": f"Bearer {token}",
-            "Content-Type": "application/json",
-            "User-Agent": "rokith-dev-profile-github-core",
-            "X-GitHub-Api-Version": "2022-11-28",
-        },
-        method="POST",
-    )
-    try:
-        with urlopen(request, timeout=30) as response:
-            if getattr(response, "status", 200) != 200:
-                raise CoreError(
-                    f"GitHub GraphQL returned HTTP status {response.status}."
+    payload = json.dumps({"query": query, "variables": variables}).encode("utf-8")
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json",
+        "User-Agent": "rokith-dev-profile-github-core",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+
+    result = None
+    for attempt in range(1, MAX_API_ATTEMPTS + 1):
+        request = Request(GRAPHQL_URL, data=payload, headers=headers, method="POST")
+        try:
+            with urlopen(request, timeout=30) as response:
+                if getattr(response, "status", 200) != 200:
+                    raise CoreError(
+                        f"GitHub GraphQL returned HTTP status {response.status}."
+                    )
+                result = json.loads(response.read().decode("utf-8"))
+                break
+        except HTTPError as error:
+            if attempt < MAX_API_ATTEMPTS and _is_retryable_http(error):
+                time_module.sleep(
+                    _retry_delay_seconds(attempt, error.headers.get("Retry-After"))
                 )
-            result = json.loads(response.read().decode("utf-8"))
-    except HTTPError as error:
-        remaining = error.headers.get("X-RateLimit-Remaining")
-        if error.code in (403, 429):
+                continue
+            remaining = error.headers.get("X-RateLimit-Remaining")
+            if error.code in (403, 429):
+                raise CoreError(
+                    "GitHub GraphQL rate or permission limit reached "
+                    f"(HTTP {error.code}, remaining={remaining or 'unknown'}). "
+                    "If the built-in token lacks access, configure GH_CORE_TOKEN."
+                ) from error
+            if error.code == 401:
+                raise CoreError(
+                    "GitHub GraphQL rejected authentication. Verify GITHUB_TOKEN "
+                    "or configure/renew the GH_CORE_TOKEN repository secret."
+                ) from error
             raise CoreError(
-                "GitHub GraphQL rate or permission limit reached "
-                f"(HTTP {error.code}, remaining={remaining or 'unknown'}). "
-                "If the built-in token lacks access, configure GH_CORE_TOKEN."
+                f"GitHub GraphQL request failed with HTTP {error.code}."
             ) from error
-        if error.code == 401:
+        except (TimeoutError, OSError, URLError) as error:
+            if attempt < MAX_API_ATTEMPTS:
+                time_module.sleep(_retry_delay_seconds(attempt))
+                continue
             raise CoreError(
-                "GitHub GraphQL rejected authentication. Verify GITHUB_TOKEN "
-                "or configure the GH_CORE_TOKEN repository secret."
+                f"GitHub GraphQL network request failed ({type(error).__name__})."
             ) from error
-        raise CoreError(
-            f"GitHub GraphQL request failed with HTTP {error.code}."
-        ) from error
-    except (TimeoutError, OSError, URLError) as error:
-        raise CoreError(
-            f"GitHub GraphQL network request failed ({type(error).__name__})."
-        ) from error
-    except json.JSONDecodeError as error:
-        raise CoreError("GitHub GraphQL returned invalid JSON.") from error
+        except json.JSONDecodeError as error:
+            raise CoreError("GitHub GraphQL returned invalid JSON.") from error
 
     if not isinstance(result, dict):
         raise CoreError("GitHub GraphQL returned an invalid response.")
